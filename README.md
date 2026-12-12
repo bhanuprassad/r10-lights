@@ -2,7 +2,9 @@
 
 Control Alienware Aurora R10 case lighting on Linux with a Rust desktop app and command-line tool. Choose a solid colour, create a breathing effect, cycle through colours or set each controller zone separately.
 
-[Build and install](#build-and-install) · [Command line](#command-line) · [Hardware and verification](#hardware-and-verification)
+[Download Linux packages](https://github.com/bhanuprassad/r10-lights/releases/latest) · [Build from source](#build-and-install) · [Command line](#command-line) · [Credits](#credits)
+
+The Rust implementation draws on [AWCC](https://github.com/tr1xem/AWCC) and [alien-lights](https://github.com/JakeLaney/alien-lights). See [credits](#credits) for the protocol references and the parts adapted from each project.
 
 Open **R10 Lights** in your desktop launcher or run `r10-lights`.
 Choose a colour and brightness, then click **Apply lighting**. Allow about 2 seconds.
@@ -10,13 +12,25 @@ Choose a colour and brightness, then click **Apply lighting**. Allow about 2 sec
 
 ![R10 Lights desktop window](preview.png)
 
+## Install a binary package
+
+Download the appropriate x86-64 package from [GitHub Releases](https://github.com/bhanuprassad/r10-lights/releases/latest). These are unsigned packages. Download SHA256SUMS alongside the package and run `sha256sum --ignore-missing -c SHA256SUMS` to check the download. Run the matching command from that directory.
+
+| Distribution | Install version 0.1.0 |
+| --- | --- |
+| Debian 12+ or Ubuntu 22.04+ | `sudo apt install ./r10-lights_0.1.0-1_amd64.deb` |
+| Fedora | `sudo dnf install ./r10-lights-0.1.0-1.x86_64.rpm` |
+| Arch Linux or Omarchy | `sudo pacman -U ./r10-lights-0.1.0-1-x86_64.pkg.tar.zst` |
+
+The package contains the desktop launcher, icon and udev rule. Reboot once or run the [device access commands](#device-access) below. Run `r10-lights status` as the logged-in desktop user to verify controller access. A previous installation in `~/.local/bin` may take precedence. Use `/usr/bin/r10-lights` to run the packaged copy directly.
+
 ## Hardware and verification
 
 The target is an Alienware Aurora Ryzen Edition R10 on x86-64 Linux with the AW-ELC USB controller `187c:0550`, platform `0809`, and four reported zone IDs. The app checks the USB ID and platform, uses the existing Linux hidraw driver, and locks the controller during each transaction. Close other RGB tools first.
 
 Tested on a Lunar Light R10 running Pop!_OS 24.04 with controller firmware 1.1.6. A grouped purple command at 40% lit the front oval and side ALIENWARE lettering purple. The power button was lit, but its exact colour was unclear. Actual brightness was not measured.
 
-The preview assumes zone 0 for the oval and 1 for the button, based on a related [Aurora R12 mapping](https://github.com/T-Troll/alienfx-tools/blob/master/alienrgb-gui/Mappings/devices.csv). Individual zone assignments, animations and lights-off remain unverified on the R10. Some IDs may have no visible LED.
+The preview assumes zone 0 for the oval and 1 for the button, based on a related [Aurora R12 mapping](https://github.com/T-Troll/alienfx-tools/blob/4f5589230fc064a2748b1ff4253d8715444a48de/alienrgb-gui/Mappings/devices.csv). Individual zone assignments, animations and lights-off remain unverified on the R10. Some IDs may have no visible LED.
 
 The preview shows the chosen settings. There is no hardware colour readback. The app uses the temporary slot 0xFFFF and never programs startup profiles. Settings may reset after sleep, a restart, or a change in power state. No background service is installed. The last colour command acknowledged by the controller is stored in `~/.config/r10-lights/last` (or under XDG_CONFIG_HOME). Switching off or changing brightness alone leaves that file unchanged.
 
@@ -45,27 +59,32 @@ cargo test --locked
 
 The script installs a binary in ~/.local/bin, a launcher in ~/.local/share/applications and an SVG icon in ~/.local/share/icons. For a terminal-only build use `cargo build --release --locked --no-default-features` and run `target/release/r10-lights status`.
 
-Install this udev rule once to let the active local desktop user open the controller.
+To build the three distribution packages, install [nFPM](https://github.com/goreleaser/nfpm) (tested with v2.49.2) and binutils. Run `./packaging/build.sh` on x86-64 Linux. The packages and SHA256SUMS appear in `target/packages/v0.1.0/`.
+
+The build checks for a maximum glibc requirement of 2.35. For newer build hosts, set `R10_LIB_DIR` to an absolute directory containing Debian 12 x86-64 `libc.so` and `libm.so` link libraries. The release was linked against those libraries.
+
+## Device access
+
+For source installations only, install the rule with `sudo install -m 0644 70-r10-lights.rules /etc/udev/rules.d/`. Binary packages already include it. To activate the rule without rebooting, run the following commands.
 
 ```sh
-sudo install -m 0644 70-r10-lights.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 for d in /sys/class/hidraw/hidraw*; do
     if grep -qx 'HID_ID=0003:0000187C:00000550' "$d/device/uevent"; then
         sudo udevadm trigger --action=change --settle "$d"
     fi
 done
-~/.local/bin/r10-lights status
+r10-lights status
 ```
 
 If access fails, check your active desktop session and the device ACL. For troubleshooting, `R10_TRACE=1 r10-lights status` prints the configuration and firmware replies. A play response with status 0xFF means the firmware rejected the pattern. The alternative direct colour command 0x27 was rejected on the development machine and is excluded.
 
-## Protocol references
+## Credits
 
-This Rust implementation is licensed under GPL-3.0-or-later. See LICENSE.
-It draws on the following projects for the lighting protocol and hardware details.
+R10 Lights is a Rust implementation with an egui desktop interface. It uses the following open-source work as references for the AW-ELC protocol and device access. The original projects retain their respective licences. R10 Lights is distributed under [GPL-3.0-or-later](LICENSE).
 
-- [tr1xem/AWCC](https://github.com/tr1xem/AWCC/blob/b987984fcf1937463f8e0a6618b66f56f0f0812a/Hacking_LIGHT.md) documents the zone and action packet format.
-- [JakeLaney/alien-lights](https://github.com/JakeLaney/alien-lights/blob/30121006e75ee2ad54d60c972b9f0a61b6d799c8/alien-lights) describes live playback, dimming and timing.
-- [bhoult/alienware-aurora-lighting](https://github.com/bhoult/alienware-aurora-lighting/blob/3e10987ac93d9d4e8f5b6765826ad72c6a2da964/README.md) documents the play result and Linux device permissions for a newer Aurora.
-- [tr1xem/alienfx-linux](https://github.com/tr1xem/alienfx-linux/blob/a16a4164d98d948cd294f3164fa5862cf08f8d12/AlienFX-SDK/include/alienfx_control.h) describes the v4 controller commands.
+- [tr1xem/AWCC](https://github.com/tr1xem/AWCC/blob/b987984fcf1937463f8e0a6618b66f56f0f0812a/Hacking_LIGHT.md) provided the packet layout for selecting zones and defining RGB actions.
+- [JakeLaney/alien-lights](https://github.com/JakeLaney/alien-lights/blob/30121006e75ee2ad54d60c972b9f0a61b6d799c8/alien-lights) informed the live-slot playback sequence, inverted brightness scale and command delays.
+- [bhoult/alienware-aurora-lighting](https://github.com/bhoult/alienware-aurora-lighting/blob/3e10987ac93d9d4e8f5b6765826ad72c6a2da964/README.md) informed the play-result check and the adapted udev rule. Its zone map is for a newer Aurora.
+- [tr1xem/alienfx-linux](https://github.com/tr1xem/alienfx-linux/blob/a16a4164d98d948cd294f3164fa5862cf08f8d12/AlienFX-SDK/include/alienfx_control.h) provided a cross-check for the v4 control commands.
+- [T-Troll/alienfx-tools](https://github.com/T-Troll/alienfx-tools) supplied the Aurora R12 mapping used as a starting point for the preview.

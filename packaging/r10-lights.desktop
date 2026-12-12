@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=R10 Lights
+Comment=Control Dell Alienware Aurora R10 case lighting
+Exec=r10-lights gui
+Icon=r10-lights
+Terminal=false
+Categories=Utility;
+Keywords=Alienware;Dell;AlienFX;LED;RGB;Aurora;

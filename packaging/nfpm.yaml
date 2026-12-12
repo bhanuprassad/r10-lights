@@ -1,0 +1,69 @@
+name: r10-lights
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: "1"
+section: utils
+priority: optional
+maintainer: bhanuprassad <36455430+bhanuprassad@users.noreply.github.com>
+description: Desktop app and CLI for Dell Alienware Aurora R10 RGB case lighting
+homepage: https://github.com/bhanuprassad/r10-lights
+license: GPL-3.0-or-later
+contents:
+  - src: target/release/r10-lights
+    dst: /usr/bin/r10-lights
+    file_info:
+      mode: 0755
+  - src: packaging/r10-lights.desktop
+    dst: /usr/share/applications/r10-lights.desktop
+  - src: r10-lights.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/r10-lights.svg
+  - src: 70-r10-lights.rules
+    dst: /usr/lib/udev/rules.d/70-r10-lights.rules
+  - src: LICENSE
+    dst: /usr/share/licenses/r10-lights/LICENSE
+  - src: README.md
+    dst: /usr/share/doc/r10-lights/README.md
+  - src: preview.png
+    dst: /usr/share/doc/r10-lights/preview.png
+archlinux:
+  packager: bhanuprassad <36455430+bhanuprassad@users.noreply.github.com>
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libwayland-client0
+      - libxkbcommon-x11-0
+      - libx11-6
+      - libxcursor1
+      - libxi6
+      - libxrandr2
+      - libegl1
+      - libgl1
+      - udev
+  rpm:
+    depends:
+      - glibc >= 2.35
+      - libgcc
+      - libwayland-client
+      - libxkbcommon-x11
+      - libX11
+      - libXcursor
+      - libXi
+      - libXrandr
+      - libglvnd-egl
+      - libglvnd-glx
+      - systemd-udev
+  archlinux:
+    depends:
+      - glibc>=2.35
+      - gcc-libs
+      - wayland
+      - libxkbcommon-x11
+      - libx11
+      - libxcursor
+      - libxi
+      - libxrandr
+      - libglvnd
+      - systemd
