@@ -1,0 +1,2 @@
+# Allow the active local desktop user to control only the Alienware AW-ELC.
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", ATTRS{idVendor}=="187c", ATTRS{idProduct}=="0550", TAG+="uaccess"

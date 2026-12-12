@@ -1,0 +1,15 @@
+[package]
+name = "r10-lights"
+version = "0.1.0"
+edition = "2024"
+
+license = "GPL-3.0-or-later"
+description = "Alienware Aurora R10 lighting controls for Linux"
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe"]
+
+[dependencies]
+libc = "0.2"
+eframe = { version = "0.31", optional = true, default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
