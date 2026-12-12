@@ -20,6 +20,15 @@ contents:
     dst: /usr/share/icons/hicolor/scalable/apps/r10-lights.svg
   - src: 70-r10-lights.rules
     dst: /usr/lib/udev/rules.d/70-r10-lights.rules
+  # Optional examples only. Never install directly into systemd's search paths.
+  - src: contrib/r10-lights-restore.service
+    dst: /usr/share/r10-lights/contrib/r10-lights-restore.service
+    file_info:
+      mode: 0644
+  - src: contrib/r10-lights-sleep
+    dst: /usr/share/r10-lights/contrib/r10-lights-sleep
+    file_info:
+      mode: 0755
   - src: LICENSE
     dst: /usr/share/licenses/r10-lights/LICENSE
   - src: README.md

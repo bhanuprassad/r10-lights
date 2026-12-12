@@ -16,11 +16,11 @@ Choose a colour and brightness, then click **Apply lighting**. Allow about 2 sec
 
 Download the appropriate x86-64 package from [GitHub Releases](https://github.com/bhanuprassad/r10-lights/releases/latest). These are unsigned packages. Download SHA256SUMS alongside the package and run `sha256sum --ignore-missing -c SHA256SUMS` to check the download. Run the matching command from that directory.
 
-| Distribution | Install version 0.1.0 |
+| Distribution | Install version 0.1.1 |
 | --- | --- |
-| Debian 12+ or Ubuntu 22.04+ | `sudo apt install ./r10-lights_0.1.0-1_amd64.deb` |
-| Fedora | `sudo dnf install ./r10-lights-0.1.0-1.x86_64.rpm` |
-| Arch Linux or Omarchy | `sudo pacman -U ./r10-lights-0.1.0-1-x86_64.pkg.tar.zst` |
+| Debian 12+ or Ubuntu 22.04+ | `sudo apt install ./r10-lights_0.1.1-1_amd64.deb` |
+| Fedora | `sudo dnf install ./r10-lights-0.1.1-1.x86_64.rpm` |
+| Arch Linux or Omarchy | `sudo pacman -U ./r10-lights-0.1.1-1-x86_64.pkg.tar.zst` |
 
 The package contains the desktop launcher, icon and udev rule. Reboot once or run the [device access commands](#device-access) below. Run `r10-lights status` as the logged-in desktop user to verify controller access. A previous installation in `~/.local/bin` may take precedence. Use `/usr/bin/r10-lights` to run the packaged copy directly.
 
@@ -36,7 +36,7 @@ The preview shows the chosen settings. There is no hardware colour readback. The
 
 ## Command line
 
-Use `r10-lights --version` or `r10-lights -V` to print the installed version without opening the controller. These examples use the updated source build. The version flags are unavailable in the original v0.1.0 release binaries.
+Use `r10-lights --version` or `r10-lights -V` to print the installed version without opening the controller.
 
 `r10-lights brightness N` changes only the live brightness (0–100%). It does not overwrite the saved scene. `r10-lights restore` reapplies the saved colours and their original brightness.
 
@@ -63,7 +63,7 @@ cargo test --locked
 
 The script installs a binary in ~/.local/bin, a launcher in ~/.local/share/applications and an SVG icon in ~/.local/share/icons. For a terminal-only build use `cargo build --release --locked --no-default-features` and run `target/release/r10-lights status`.
 
-To build the three distribution packages, install [nFPM](https://github.com/goreleaser/nfpm) (tested with v2.49.2) and binutils. Run `./packaging/build.sh` on x86-64 Linux. The packages and SHA256SUMS appear in `target/packages/v0.1.0/`.
+To build the three distribution packages, install [nFPM](https://github.com/goreleaser/nfpm) (tested with v2.49.2) and binutils. Run `./packaging/build.sh` on x86-64 Linux. The packages and SHA256SUMS appear in `target/packages/v0.1.1/`.
 
 The build checks for a maximum glibc requirement of 2.35. For newer build hosts, set `R10_LIB_DIR` to an absolute directory containing Debian 12 x86-64 `libc.so` and `libm.so` link libraries. The release was linked against those libraries.
 
@@ -87,7 +87,9 @@ If access fails, check your active desktop session and the device ACL. For troub
 
 Neither the installer nor the packages enable a background service. These optional systemd files run `r10-lights restore` once per event, using the same temporary lighting slot as the app. No startup profile is written. Apply a colour scene first. A later `off` or `brightness N` command leaves the saved scene intact, so restoring can turn the lights back on.
 
-1. **Install the user unit** from the repository root as your normal desktop user. Both options use it. It looks in `~/.local/bin` before `/usr/bin` and skips restoration if no saved scene exists.
+For v0.1.1 packages, run `cd /usr/share/r10-lights` before following the steps below. The optional files are in `/usr/share/r10-lights/contrib/` and stay inactive until you install them. For source builds, use the repository root instead.
+
+1. **Install the user unit** as your normal desktop user. Both options use it. It looks in `~/.local/bin` before `/usr/bin` and skips restoration if no saved scene exists.
 
    ```sh
    install -Dm644 contrib/r10-lights-restore.service ~/.config/systemd/user/r10-lights-restore.service
