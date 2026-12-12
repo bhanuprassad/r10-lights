@@ -21,15 +21,34 @@ fn paint([r, g, b]: Rgb) -> C {
     C::from_rgb(r, g, b)
 }
 
+enum Reply {
+    Probe(String),
+    Applied { message: String, level: u8 },
+}
+
 struct Lights {
     scene: Scene,
-    job: Option<JoinHandle<Result<String>>>,
+    job: Option<JoinHandle<Result<Reply>>>,
     message: Result<String>,
 }
 
 impl Lights {
     fn send(&mut self, scene: Scene) {
-        self.job = Some(thread::spawn(move || scene.run()));
+        self.job = Some(thread::spawn(move || {
+            scene.run().map(|message| Reply::Applied {
+                message,
+                level: scene.level,
+            })
+        }));
+    }
+    fn finish(&mut self, result: Result<Reply>) {
+        self.message = result.map(|reply| match reply {
+            Reply::Probe(message) => message,
+            Reply::Applied { message, level } => {
+                self.scene.level = level;
+                message
+            }
+        });
     }
     fn preview(&self, ui: &mut egui::Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(210., 320.), egui::Sense::hover());
@@ -52,8 +71,13 @@ impl Lights {
         let mut rgb = self.scene.colors[0];
         let mut scale = (self.scene.level as f32 / 100.).sqrt();
         if matches!(self.scene.effect, Effect::Cycle | Effect::Breathe) {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(40));
+            if self.scene.level > 0
+                && ui.is_rect_visible(rect)
+                && ui.input(|i| i.focused && i.viewport().minimized != Some(true))
+            {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(40));
+            }
             let t = ui.input(|i| i.time / 2.);
             if self.scene.effect == Effect::Cycle {
                 let index = t as usize % CYCLE.len();
@@ -102,7 +126,7 @@ impl Lights {
         );
     }
     fn controls(&mut self, ui: &mut egui::Ui) {
-        ui.set_width(416.);
+        ui.set_min_width(416.);
         ui.spacing_mut().item_spacing = vec2(8., 10.);
         ui.label(Text::new("Effect").size(16.).strong());
         ui.horizontal(|ui| {
@@ -209,19 +233,17 @@ impl Lights {
 impl eframe::App for Lights {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
-            self.message = self
+            let result = self
                 .job
                 .take()
                 .unwrap()
                 .join()
                 .unwrap_or_else(|_| Err("Controller task stopped".into()));
+            self.finish(result);
         }
         let busy = self.job.is_some();
         if busy {
             ctx.request_repaint_after(std::time::Duration::from_millis(70));
-            if ctx.input(|i| i.viewport().close_requested()) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            }
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(INK).inner_margin(26))
@@ -263,7 +285,8 @@ pub fn run() -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([720., 490.])
-            .with_resizable(false),
+            .with_min_inner_size([720., 490.])
+            .with_resizable(true),
         ..Default::default()
     };
     eframe::run_native(
@@ -273,10 +296,39 @@ pub fn run() -> Result<()> {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
             Ok(Box::new(Lights {
                 scene: Scene::load().unwrap_or_default(),
-                job: Some(thread::spawn(|| Controller::open().map(|d| d.description))),
+                job: Some(thread::spawn(|| {
+                    Controller::open().map(|d| Reply::Probe(d.description))
+                })),
                 message: Ok(String::new()),
             }))
         }),
     )
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn off_updates_level_only_after_success_and_keeps_the_selected_effect() {
+        let mut lights = Lights {
+            scene: Scene {
+                effect: Effect::Breathe,
+                ..Scene::default()
+            },
+            job: None,
+            message: Ok(String::new()),
+        };
+        lights.finish(Ok(Reply::Probe("Ready".into())));
+        assert_eq!(lights.scene.level, 40);
+        lights.finish(Err("Busy".into()));
+        assert_eq!(lights.scene.level, 40);
+        lights.finish(Ok(Reply::Applied {
+            message: "Off".into(),
+            level: 0,
+        }));
+        assert_eq!(lights.scene.level, 0);
+        assert_eq!(lights.scene.effect, Effect::Breathe);
+    }
 }

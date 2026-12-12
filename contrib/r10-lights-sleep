@@ -1,0 +1,28 @@
+#!/bin/sh
+# Optional systemd system-sleep hook. Only the user unit touches the controller.
+set -eu
+[ "${1:-}" = post ] || exit 0
+case ${2:-} in
+    suspend|hibernate|hybrid-sleep|suspend-then-hibernate) ;;
+    *) exit 0 ;;
+esac
+
+session=$(loginctl show-seat seat0 -p ActiveSession --value) || exit 0
+[ -n "$session" ] || exit 0
+property() {
+    loginctl show-session "$session" -p "$1" --value
+}
+[ "$(property Active)" = yes ] || exit 0
+[ "$(property Remote)" = no ] || exit 0
+[ "$(property Class)" = user ] || exit 0
+case $(property Type) in x11|wayland) ;; *) exit 0 ;; esac
+uid=$(property User) || exit 0
+case $uid in ''|0*|*[!0-9]*) exit 0 ;; esac
+
+[ -d "/run/user/$uid" ] || exit 0
+
+# user.slice can still be frozen. Queue the request after systemd-sleep exits
+# and drop privileges before connecting to the selected user's manager.
+exec systemd-run --quiet --collect --no-block --uid="$uid" \
+    --property="After=systemd-$2.service" --setenv="XDG_RUNTIME_DIR=/run/user/$uid" \
+    /usr/bin/systemctl --user start r10-lights-restore.service

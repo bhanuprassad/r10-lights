@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore the last R10 Lights scene
+ConditionUser=!root
+ConditionPathExists=%E/r10-lights/last
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env "PATH=%h/.local/bin:/usr/bin:/bin" r10-lights restore
+TimeoutStartSec=15s
+
+[Install]
+WantedBy=default.target

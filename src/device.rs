@@ -52,12 +52,27 @@ fn check_reply(command: &[u8], reply: &[u8]) -> Result<()> {
     if command == PLAY && reply.get(6) == Some(&0xff) {
         return Err("The controller rejected this lighting pattern (0xFF).".into());
     }
-    if reply.len() < 7 || !reply.starts_with(&command[..stable]) {
+    if command.len() < stable || reply.len() < 7 || !reply.starts_with(&command[..stable]) {
         return Err(format!(
             "Unexpected response to {command:02x?}: {reply:02x?}"
         ));
     }
     Ok(())
+}
+
+// File::try_lock is only available from Rust 1.89. Use the same Linux
+// nonblocking exclusive lock on 1.88. Closing the file releases it.
+fn try_lock(file: &File) -> Result<()> {
+    // SAFETY: the borrowed file owns the descriptor throughout the call.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(());
+    }
+    let err = io::Error::last_os_error();
+    if err.kind() == io::ErrorKind::WouldBlock {
+        Err("Another r10-lights or RGB tool is currently using the LED controller.".into())
+    } else {
+        Err(format!("Cannot lock the LED controller: {err}"))
+    }
 }
 
 impl Controller {
@@ -80,8 +95,7 @@ impl Controller {
             .write(true)
             .open(&path)
             .map_err(|e| format!("{}: {e}. Check the udev rule in README.md.", path.display()))?;
-        file.try_lock()
-            .map_err(|e| format!("Cannot lock the LED controller: {e}"))?;
+        try_lock(&file)?;
         // Recheck on the open file in case the hidraw number changed.
         let mut identity = [0; 8];
         transfer(&file, 0x80004803, &mut identity)?;
@@ -106,6 +120,12 @@ impl Controller {
     }
 
     fn send(&self, command: &[u8]) -> Result<[u8; 33]> {
+        if !(2..=33).contains(&command.len()) {
+            return Err(format!(
+                "Invalid HID command length {} (expected 2–33 bytes)",
+                command.len()
+            ));
+        }
         let mut output = [0; 34];
         output[1..=command.len()].copy_from_slice(command);
         if transfer(&self.file, 0xc000480b, &mut output)? != 34 {
@@ -130,11 +150,26 @@ impl Controller {
     }
 
     pub fn apply(&self, scene: &Scene) -> Result<()> {
-        for packet in packets(scene)? {
-            self.send(&packet)?;
-        }
-        Ok(())
+        apply_packets(scene, |packet| self.send(packet).map(|_| ()))
     }
+}
+
+fn apply_packets(scene: &Scene, mut send: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    let mut started = false;
+    for packet in packets(scene)? {
+        // Even a failed START reply may mean the controller received START.
+        started |= packet == START;
+        if let Err(error) = send(&packet) {
+            if started {
+                return Err(format!(
+                    "{error} Lighting update incomplete. Retry Apply lighting or run `r10-lights {}`.",
+                    scene.command()
+                ));
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 fn packets(scene: &Scene) -> Result<Vec<Vec<u8>>> {
@@ -183,6 +218,57 @@ fn packets(scene: &Scene) -> Result<Vec<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_invalid_lengths_before_ioctl() {
+        let dev = Controller {
+            file: File::open("/dev/null").unwrap(),
+            description: String::new(),
+        };
+        for n in [0, 1, 34, 128] {
+            assert!(
+                dev.send(&vec![0; n])
+                    .unwrap_err()
+                    .contains("command length")
+            );
+        }
+    }
+
+    #[test]
+    fn lock_contention_is_actionable() {
+        let path = std::env::temp_dir().join(format!("r10-lock-{}", std::process::id()));
+        let owner = File::create_new(&path).unwrap();
+        let other = File::open(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        try_lock(&owner).unwrap();
+        assert!(try_lock(&other).unwrap_err().contains("currently using"));
+        drop(owner);
+        try_lock(&other).unwrap();
+    }
+
+    #[test]
+    fn interrupted_scene_stops_and_suggests_exact_retry() {
+        let scene = Scene::default();
+        for fail_at in 1..=packets(&scene).unwrap().len() {
+            let mut calls = 0;
+            let err = apply_packets(&scene, |_| {
+                calls += 1;
+                if calls == fail_at {
+                    Err("short write".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err();
+            assert_eq!(calls, fail_at);
+            assert!(err.contains("short write") && err.contains("r10-lights solid A020FF 40"));
+        }
+        let off = Scene::parse(&["off"]).unwrap();
+        assert_eq!(
+            apply_packets(&off, |_| Err("busy".into())).unwrap_err(),
+            "busy"
+        );
+    }
+
     #[test]
     fn scope() {
         assert!(check_config(&[3, 32, 2, 8, 9, 4]).is_ok());

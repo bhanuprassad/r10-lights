@@ -32,6 +32,7 @@ impl Default for Scene {
 }
 const HELP: &str = "R10 Lights · Linux · AW-ELC 0809
   r10-lights                         Open the desktop controls (GUI build)
+  r10-lights --version, -V           Print the version
   r10-lights status                  Query controller, leave lighting unchanged
   r10-lights solid A020FF 40         Set all zones to purple at 40%
   r10-lights zones FF0044 0088FF 00FF99 FFCC00 50
@@ -139,6 +140,7 @@ fn run() -> Result<()> {
         #[cfg(not(feature = "gui"))]
         [] => println!("{HELP}"),
         ["help" | "--help" | "-h"] => println!("{HELP}"),
+        ["--version" | "-V"] => println!("r10-lights {}", env!("CARGO_PKG_VERSION")),
         ["status"] => println!("{}", Controller::open()?.description),
         ["restore"] => println!("{}", Scene::load()?.run()?),
         _ => println!("{}", Scene::parse(&args)?.run()?),
