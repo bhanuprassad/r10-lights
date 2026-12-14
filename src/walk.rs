@@ -275,11 +275,11 @@ mod tests {
             let scene = zone_scene(idx, [0xff, 0x10, 0x20], 75);
             assert_eq!(scene.effect, Effect::Zones);
             assert_eq!(scene.level, 75);
-            for z in 0..4 {
+            for (z, &rgb) in scene.colors.iter().enumerate() {
                 if z == idx {
-                    assert_eq!(scene.colors[z], [0xff, 0x10, 0x20]);
+                    assert_eq!(rgb, [0xff, 0x10, 0x20]);
                 } else {
-                    assert_eq!(scene.colors[z], [0, 0, 0]);
+                    assert_eq!(rgb, [0, 0, 0]);
                 }
             }
         }
