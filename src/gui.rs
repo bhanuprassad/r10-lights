@@ -17,8 +17,16 @@ const PALETTE: [Rgb; 8] = [
     [33, 92, 255],
     [255, 255, 255],
 ];
+const ZONE_LABELS: [&str; 4] = ["0 · Power", "1 · Front ring", "2 · Unused", "3 · Side logo"];
 fn paint([r, g, b]: Rgb) -> C {
     C::from_rgb(r, g, b)
+}
+fn preview_colors(scene: &Scene, rgb: Rgb) -> (Rgb, Rgb) {
+    if scene.effect == Effect::Zones {
+        (scene.colors[1], scene.colors[0])
+    } else {
+        (rgb, rgb)
+    }
 }
 
 enum Reply {
@@ -89,23 +97,20 @@ impl Lights {
                 scale *= (0.5 + 0.5 * (t * std::f64::consts::PI).cos()) as f32;
             }
         }
-        let bright = paint(rgb).gamma_multiply(scale);
+        let (ring_rgb, power_rgb) = preview_colors(&self.scene, rgb);
+        let ring = paint(ring_rgb).gamma_multiply(scale);
         for (width, fade) in [(16., 0.12), (9., 0.28), (3., 1.)] {
             p.rect_stroke(
                 shape(48., 192.),
                 24,
-                (width, bright.gamma_multiply(fade)),
+                (width, ring.gamma_multiply(fade)),
                 StrokeKind::Middle,
             );
         }
         p.rect_filled(shape(36., 180.), 18, C::from_rgb(32, 35, 44));
         let button = center - vec2(0., 68.);
         p.circle_filled(button, 10., INK);
-        let power = if self.scene.effect == Effect::Zones {
-            paint(self.scene.colors[1]).gamma_multiply(scale)
-        } else {
-            bright
-        };
+        let power = paint(power_rgb).gamma_multiply(scale);
         p.circle_filled(button, 7., power);
         for i in 0..4 {
             p.rect_filled(
@@ -154,12 +159,12 @@ impl Lights {
             ui.spacing_mut().interact_size = vec2(40., 30.);
             match self.scene.effect {
                 Effect::Zones => {
-                    ui.label("Zone positions are estimates. Some IDs may be unused.");
+                    ui.label("Mapped on R10 fw 1.1.6; run zone-walk to verify yours.");
                     ui.horizontal(|ui| {
                         for (i, color) in self.scene.colors.iter_mut().enumerate() {
                             ui.vertical(|ui| {
                                 ui.set_width(95.);
-                                ui.label(format!("Zone {i}"));
+                                ui.label(ZONE_LABELS[i]);
                                 ui.color_edit_button_srgb(color);
                             });
                         }
@@ -330,5 +335,20 @@ mod tests {
         }));
         assert_eq!(lights.scene.level, 0);
         assert_eq!(lights.scene.effect, Effect::Breathe);
+    }
+
+    #[test]
+    fn preview_maps_zone_0_to_power_and_zone_1_to_front_ring() {
+        let zones = Scene {
+            effect: Effect::Zones,
+            colors: [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]],
+            level: 80,
+        };
+        assert_eq!(preview_colors(&zones, [99, 99, 99]), ([4, 5, 6], [1, 2, 3]));
+        let solid = Scene::default();
+        assert_eq!(
+            preview_colors(&solid, [10, 20, 30]),
+            ([10, 20, 30], [10, 20, 30])
+        );
     }
 }

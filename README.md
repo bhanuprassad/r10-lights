@@ -28,9 +28,14 @@ The package contains the desktop launcher, icon and udev rule. Reboot once or ru
 
 The target is an Alienware Aurora Ryzen Edition R10 on x86-64 Linux with the AW-ELC USB controller `187c:0550`, platform `0809`, and four reported zone IDs. The app checks the USB ID and platform, uses the existing Linux hidraw driver, and locks the controller during each transaction. Close other RGB tools first.
 
-Tested on a Lunar Light R10 running Pop!_OS 24.04 with controller firmware 1.1.6. A grouped purple command at 40% lit the front oval and side ALIENWARE lettering purple. The power button was lit, but its exact colour was unclear. Actual brightness was not measured.
+Tested on a Lunar Light R10 running Pop!_OS 24.04 with controller firmware 1.1.6. `r10-lights zone-walk` verified the four zone IDs on this machine:
 
-The preview assumes zone 0 for the oval and 1 for the button, based on a related [Aurora R12 mapping](https://github.com/T-Troll/alienfx-tools/blob/4f5589230fc064a2748b1ff4253d8715444a48de/alienrgb-gui/Mappings/devices.csv). Individual zone assignments, animations and lights-off remain unverified on the R10. Some IDs may have no visible LED.
+- **Zone 0 (`0x00`):** Alien head / power button
+- **Zone 1 (`0x01`):** Front oval ring
+- **Zone 2 (`0x02`):** Unused (no visible LED)
+- **Zone 3 (`0x03`):** Side ALIENWARE lettering
+
+The desktop preview maps zone 0 to the power button and zone 1 to the front ring. Run `r10-lights zone-walk` to confirm whether other R10 revisions or firmware versions share the same mapping and report results in [issue #1](https://github.com/bhanuprassad/r10-lights/issues/1). Actual brightness was not measured.
 
 The preview shows the chosen settings. There is no hardware colour readback. The app uses the temporary slot 0xFFFF and never programs startup profiles. Settings may reset after sleep, a restart, or a change in power state. No background service is installed by default. The last colour command acknowledged by the controller is stored in `~/.config/r10-lights/last` (or under XDG_CONFIG_HOME). Switching off or changing brightness alone leaves that file unchanged.
 
