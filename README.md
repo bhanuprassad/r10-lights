@@ -46,9 +46,12 @@ r10-lights solid A020FF 40
 r10-lights brightness 60
 r10-lights off
 r10-lights restore
+r10-lights zone-walk
 ```
 
-To identify the LEDs, try `r10-lights zones FF0000 00FF00 0000FF FFAA00 40`. This requests red, green, blue and amber for IDs 0 through 3 respectively. Return to purple with `r10-lights solid A020FF 40`. For effects, use `r10-lights breathe 00BBFF 40` or `r10-lights cycle 40`.
+To help verify the R10 zone ID mapping, run `r10-lights zone-walk` (optionally `r10-lights zone-walk RRGGBB LEVEL`). It lights zone IDs 0 through 3 one at a time, asks what lit up for each ID, restores the previously saved scene, and prints a paste-ready Markdown table with controller platform and firmware info for [issue #1](https://github.com/bhanuprassad/r10-lights/issues/1).
+
+To set all four IDs at once, try `r10-lights zones FF0000 00FF00 0000FF FFAA00 40`. This requests red, green, blue and amber for IDs 0 through 3 respectively. Return to purple with `r10-lights solid A020FF 40`. For effects, use `r10-lights breathe 00BBFF 40` or `r10-lights cycle 40`.
 
 ## Build and install
 

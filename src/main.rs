@@ -2,8 +2,12 @@
 mod device;
 #[cfg(feature = "gui")]
 mod gui;
+mod walk;
 use device::Controller;
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 type Result<T> = std::result::Result<T, String>;
 type Rgb = [u8; 3];
 const CYCLE: [Rgb; 3] = [[0xff, 0x16, 0x64], [0x65, 0x24, 0xff], [0, 0xef, 0xc2]];
@@ -41,6 +45,7 @@ const HELP: &str = "R10 Lights · Linux · AW-ELC 0809
   r10-lights brightness 60           Adjust brightness only
   r10-lights off                     Set brightness to 0%
   r10-lights restore                 Reapply the last colour scene
+  r10-lights zone-walk               Light zones 0–3 one at a time and build a report
 Use RRGGBB hex and 0–100 percent. Changes use the live slot only.";
 
 fn parse_rgb(s: &str) -> Result<Rgb> {
@@ -50,6 +55,12 @@ fn parse_rgb(s: &str) -> Result<Rgb> {
     }
     let [_, r, g, b] = u32::from_str_radix(t, 16).unwrap().to_be_bytes();
     Ok([r, g, b])
+}
+fn parse_level(s: &str) -> Result<u8> {
+    s.parse::<u8>()
+        .ok()
+        .filter(|n| *n <= 100)
+        .ok_or_else(|| "Brightness must be 0 to 100.".into())
 }
 fn hex([r, g, b]: Rgb) -> String {
     format!("{r:02X}{g:02X}{b:02X}")
@@ -80,12 +91,24 @@ impl Scene {
             _ => return Err(HELP.into()),
         };
         s.effect = effect;
-        s.level = level
-            .parse::<u8>()
-            .ok()
-            .filter(|n| *n <= 100)
-            .ok_or("Brightness must be 0 to 100.")?;
+        s.level = parse_level(level)?;
         Ok(s)
+    }
+    fn parse_saved(text: &str, path: &Path) -> Result<Self> {
+        let tokens: Vec<_> = text.split_whitespace().collect();
+        let scene = Self::parse(&tokens).map_err(|_| {
+            format!(
+                "Invalid saved scene in {}. Apply a colour scene again.",
+                path.display()
+            )
+        })?;
+        if scene.effect == Effect::Dim {
+            return Err(format!(
+                "Saved scene in {} must be a colour scene, not brightness/off.",
+                path.display()
+            ));
+        }
+        Ok(scene)
     }
     fn command(&self) -> String {
         let c = hex(self.colors[0]);
@@ -98,25 +121,39 @@ impl Scene {
         };
         format!("{cmd} {}", self.level)
     }
-    fn path() -> Result<PathBuf> {
-        let dir = env::var_os("XDG_CONFIG_HOME")
+    fn path_from(xdg: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> Result<PathBuf> {
+        let dir = xdg
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
-            .or_else(|| env::var_os("HOME").map(|s| PathBuf::from(s).join(".config")))
+            .or_else(|| {
+                home.map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join(".config"))
+            })
             .ok_or("Missing home directory")?;
         Ok(dir.join("r10-lights/last"))
     }
+    fn path() -> Result<PathBuf> {
+        Self::path_from(
+            env::var_os("XDG_CONFIG_HOME").as_deref(),
+            env::var_os("HOME").as_deref(),
+        )
+    }
     fn load() -> Result<Self> {
-        let text = fs::read_to_string(Self::path()?).map_err(|e| format!("No saved scene: {e}"))?;
-        Self::parse(&text.split_whitespace().collect::<Vec<_>>())
+        let path = Self::path()?;
+        let text = fs::read_to_string(&path).map_err(|e| format!("No saved scene: {e}"))?;
+        Self::parse_saved(&text, &path)
     }
     fn save(&self) -> Result<()> {
         let path = Self::path()?;
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
         let tmp = path.with_extension("tmp");
-        fs::write(&tmp, self.command())
-            .and_then(|_| fs::rename(tmp, path))
-            .map_err(|e| e.to_string())
+        fs::write(&tmp, self.command()).map_err(|e| e.to_string())?;
+        if let Err(e) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
+        Ok(())
     }
     fn run(self) -> Result<String> {
         let dev = Controller::open()?;
@@ -139,10 +176,13 @@ fn run() -> Result<()> {
         [] | ["gui"] => return gui::run(),
         #[cfg(not(feature = "gui"))]
         [] => println!("{HELP}"),
+        #[cfg(not(feature = "gui"))]
+        ["gui"] => return Err("This build does not include the desktop GUI.".into()),
         ["help" | "--help" | "-h"] => println!("{HELP}"),
         ["--version" | "-V"] => println!("r10-lights {}", env!("CARGO_PKG_VERSION")),
         ["status"] => println!("{}", Controller::open()?.description),
         ["restore"] => println!("{}", Scene::load()?.run()?),
+        ["zone-walk", rest @ ..] => return walk::run(rest),
         _ => println!("{}", Scene::parse(&args)?.run()?),
     }
     Ok(())
@@ -185,5 +225,36 @@ mod tests {
                 s
             );
         }
+    }
+    #[test]
+    fn saved_scene_validation() {
+        let p = Path::new("/tmp/last");
+        assert!(Scene::parse_saved("solid A020FF 40\n", p).is_ok());
+        assert!(
+            Scene::parse_saved("brightness 50", p)
+                .unwrap_err()
+                .contains("colour scene")
+        );
+        assert!(
+            Scene::parse_saved("off", p)
+                .unwrap_err()
+                .contains("colour scene")
+        );
+        let err = Scene::parse_saved("corrupt data", p).unwrap_err();
+        assert!(err.contains("Invalid saved scene") && !err.contains("r10-lights status"));
+    }
+    #[test]
+    fn config_path_requires_absolute_dirs() {
+        use std::ffi::OsStr;
+        assert_eq!(
+            Scene::path_from(Some(OsStr::new("/xdg")), Some(OsStr::new("/home/u"))).unwrap(),
+            PathBuf::from("/xdg/r10-lights/last")
+        );
+        assert_eq!(
+            Scene::path_from(Some(OsStr::new("relative")), Some(OsStr::new("/home/u"))).unwrap(),
+            PathBuf::from("/home/u/.config/r10-lights/last")
+        );
+        assert!(Scene::path_from(None, Some(OsStr::new(""))).is_err());
+        assert!(Scene::path_from(None, Some(OsStr::new("relative"))).is_err());
     }
 }

@@ -9,12 +9,44 @@ use std::{
 };
 
 const ID: &str = "HID_ID=0003:0000187C:00000550";
-const ZONES: [u8; 4] = [0, 1, 2, 3];
+pub const ZONES: [u8; 4] = [0, 1, 2, 3];
 const START: &[u8] = &[3, 0x21, 0, 1, 0xff, 0xff];
 const PLAY: &[u8] = &[3, 0x21, 0, 3, 0xff, 0xff];
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub path: String,
+    pub platform: [u8; 2],
+    pub zones: u8,
+    pub firmware: [u8; 3],
+}
+
+impl DeviceInfo {
+    pub fn platform_hex(&self) -> String {
+        format!("{:02x}{:02x}", self.platform[0], self.platform[1])
+    }
+
+    pub fn firmware_string(&self) -> String {
+        format!(
+            "{}.{}.{}",
+            self.firmware[0], self.firmware[1], self.firmware[2]
+        )
+    }
+
+    pub fn description(&self) -> String {
+        format!(
+            "AW-ELC 187c:0550 · {} · platform {} · {} zones · firmware {}",
+            self.path,
+            self.platform_hex(),
+            self.zones,
+            self.firmware_string()
+        )
+    }
+}
+
 pub struct Controller {
     file: File,
+    pub info: DeviceInfo,
     pub description: String,
 }
 
@@ -44,18 +76,23 @@ fn check_config(reply: &[u8]) -> Result<()> {
 }
 
 fn check_reply(command: &[u8], reply: &[u8]) -> Result<()> {
-    let stable = match command[1] {
+    let Some(&cmd) = command.get(1) else {
+        return Err(format!(
+            "Unexpected response to {command:02x?}: {reply:02x?}"
+        ));
+    };
+    let stable = match cmd {
         0x20 | 0x26 => 3,
         0x21 => 4,
         _ => 2,
     };
-    if command == PLAY && reply.get(6) == Some(&0xff) {
-        return Err("The controller rejected this lighting pattern (0xFF).".into());
-    }
     if command.len() < stable || reply.len() < 7 || !reply.starts_with(&command[..stable]) {
         return Err(format!(
             "Unexpected response to {command:02x?}: {reply:02x?}"
         ));
+    }
+    if command == PLAY && reply[6] == 0xff {
+        return Err("The controller rejected this lighting pattern (0xFF).".into());
     }
     Ok(())
 }
@@ -63,16 +100,25 @@ fn check_reply(command: &[u8], reply: &[u8]) -> Result<()> {
 // File::try_lock is only available from Rust 1.89. Use the same Linux
 // nonblocking exclusive lock on 1.88. Closing the file releases it.
 fn try_lock(file: &File) -> Result<()> {
-    // SAFETY: the borrowed file owns the descriptor throughout the call.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        return Ok(());
+    loop {
+        // SAFETY: the borrowed file owns the descriptor throughout the call.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return if err.kind() == io::ErrorKind::WouldBlock {
+            Err("Another r10-lights or RGB tool is currently using the LED controller.".into())
+        } else {
+            Err(format!("Cannot lock the LED controller: {err}"))
+        };
     }
-    let err = io::Error::last_os_error();
-    if err.kind() == io::ErrorKind::WouldBlock {
-        Err("Another r10-lights or RGB tool is currently using the LED controller.".into())
-    } else {
-        Err(format!("Cannot lock the LED controller: {err}"))
-    }
+}
+
+fn trace_enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 impl Controller {
@@ -104,18 +150,21 @@ impl Controller {
         }
         let mut dev = Self {
             file,
+            info: DeviceInfo {
+                path: path.display().to_string(),
+                platform: [0; 2],
+                zones: 0,
+                firmware: [0; 3],
+            },
             description: String::new(),
         };
         let config = dev.send(&[3, 0x20, 2])?;
         check_config(&config)?;
         let fw = dev.send(&[3, 0x20, 0])?;
-        dev.description = format!(
-            "AW-ELC 187c:0550 · {} · platform 0809 · 4 zones · firmware {}.{}.{}",
-            path.display(),
-            fw[3],
-            fw[4],
-            fw[5]
-        );
+        dev.info.platform = [config[3], config[4]];
+        dev.info.zones = config[5];
+        dev.info.firmware = [fw[3], fw[4], fw[5]];
+        dev.description = dev.info.description();
         Ok(dev)
     }
 
@@ -142,7 +191,7 @@ impl Controller {
             return Err(format!("Invalid HID input ({n} bytes): {input:02x?}"));
         }
         let reply: [u8; 33] = input[1..].try_into().unwrap();
-        if std::env::var_os("R10_TRACE").is_some() {
+        if trace_enabled(std::env::var_os("R10_TRACE").as_deref()) {
             eprintln!("{command:02x?} -> {:02x?}", &reply[..10]);
         }
         check_reply(command, &reply)?;
@@ -222,6 +271,12 @@ mod tests {
     fn rejects_invalid_lengths_before_ioctl() {
         let dev = Controller {
             file: File::open("/dev/null").unwrap(),
+            info: DeviceInfo {
+                path: "/dev/null".into(),
+                platform: [8, 9],
+                zones: 4,
+                firmware: [1, 1, 6],
+            },
             description: String::new(),
         };
         for n in [0, 1, 34, 128] {
@@ -283,13 +338,31 @@ mod tests {
     #[test]
     fn errors() {
         assert!(check_reply(PLAY, &[3, 33, 0, 3, 255, 255, 0]).is_ok());
-        for bad in [
-            &[3, 33, 0, 3, 255, 255, 255][..],
-            &[3, 33, 0, 1, 255, 255, 0],
-            &[],
-        ] {
+        assert!(
+            check_reply(PLAY, &[3, 33, 0, 3, 255, 255, 255])
+                .unwrap_err()
+                .contains("0xFF")
+        );
+        // Header mismatch must report unexpected response even when byte 6 is 0xFF.
+        assert!(
+            check_reply(PLAY, &[0, 0, 0, 0, 0, 0, 255])
+                .unwrap_err()
+                .contains("Unexpected response")
+        );
+        assert!(check_reply(&[], &[3, 33, 0, 3, 255, 255, 0]).is_err());
+        assert!(check_reply(&[3], &[3, 33, 0, 3, 255, 255, 0]).is_err());
+        for bad in [&[3, 33, 0, 1, 255, 255, 0][..], &[]] {
             assert!(check_reply(PLAY, bad).is_err())
         }
+    }
+
+    #[test]
+    fn trace_env_parsing() {
+        use std::ffi::OsStr;
+        assert!(!trace_enabled(None));
+        assert!(!trace_enabled(Some(OsStr::new(""))));
+        assert!(!trace_enabled(Some(OsStr::new("0"))));
+        assert!(trace_enabled(Some(OsStr::new("1"))));
     }
     #[test]
     fn purple() {
